@@ -21,8 +21,8 @@ def is_user_frame(filename):
 
 def row_data(profiler, func):
     t = profiler.times_of(func)
-    total_samples = profiler.get_stats().total_samples
-    pct = func.high_skreen / total_samples * 100.0 if total_samples else 0.0
+    cpu_time = profiler.cpu_time
+    pct = t["self"] / cpu_time * 100.0 if cpu_time else 0.0
     return {
         "name": f"{func.filename}:{func.line}({func.name})",
         "filename": func.filename,
@@ -73,7 +73,7 @@ def print_stats(profiler, sort="cumulative", limit=20):
     print()
     header = (
         f"{'ncalls':>8}  {'tottime':>10}  {'cumtime':>10}  "
-        f"{'avg':>10}  {'min':>10}  {'max':>10}  {'sam':>6}  {'%':>6}  name"
+        f"{'avg':>10}  {'min':>10}  {'max':>10}  {'hits':>6}  {'%':>6}  name"
     )
     print(header)
     for r in rows[:limit]:
