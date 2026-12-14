@@ -39,5 +39,3 @@ class AllFuncCard:
         if key not in self.functions:
             self.functions[key] = FuncCard(filename, name, line)
         return self.functions[key]
-             
-        
