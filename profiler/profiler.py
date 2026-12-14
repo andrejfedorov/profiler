@@ -1,66 +1,79 @@
+import math
+import threading
+import time
+
+from .report import print_stats, validate_report_options
 from .sampler import Sampler
 from .stats import AllFuncCard
-import threading
-from .report import print_stats
+
 
 class Profiler:
     def __init__(self, frequency=1000):
+        try:
+            interval = 1 / frequency
+        except (TypeError, ValueError, ZeroDivisionError, OverflowError) as exc:
+            raise ValueError("frequency must be > 0 with a finite, positive interval") from exc
+        if not math.isfinite(interval) or interval <= 0:
+            raise ValueError("frequency must be > 0 with a finite, positive interval")
+        if interval > threading.TIMEOUT_MAX:
+            raise ValueError("sampling interval exceeds the maximum thread wait time")
         self.frequency = frequency
-        self.interval = 1 / frequency
+        self.interval = interval
         self.stats = None
         self.sampler = None
         self.prev_stack = []
-        self.prev_high = None
         self.lock = threading.Lock()
+        self.wall_start = None
+        self.wall_time = 0.0
+        self.cpu_start = None
+        self.cpu_time = 0.0
 
     def start(self):
-        self.stats = AllFuncCard(self.interval, 0)
+        if self.sampler is not None:
+            raise RuntimeError("profiler already started")
         tid = threading.main_thread().ident
-        self.sampler = Sampler(self.sampler_func, self.interval, tid)
+        sampler = Sampler(self.sampler_func, self.interval, tid)
+        self.stats = AllFuncCard(self.interval, 0)
         self.prev_stack = []
-        self.prev_high = None
-        self.sampler.start()
+        self.wall_time = self.cpu_time = 0.0
+        self.wall_start = time.perf_counter()
+        self.cpu_start = time.process_time()
+        sampler.start()
+        self.sampler = sampler
 
     def sampler_func(self, stack):
         with self.lock:
             self.stats.total_samples += 1
 
-            seen_func = set()
-            for func in stack:
-                if func in seen_func:
-                    continue
-                seen_func.add(func)
-                self.stats.get_or_create(func).total_skreen += 1
+            prev_set = set(self.prev_stack)
+            current = dict.fromkeys(stack)
+            for func in current:
+                card = self.stats.get_or_create(func)
+                card.total_skreen += 1
+                card.current_high += 1
+                if func not in prev_set:
+                    card.calls += 1
 
             if stack:
-                top = stack[-1]
-            else:
-                top = None
-            if top is not None:
-                self.stats.get_or_create(top).high_skreen += 1
+                self.stats.get_or_create(stack[-1]).high_skreen += 1
 
-            if self.prev_high is not None and self.prev_high != top:
-                high_func_now = self.stats.get_or_create(self.prev_high)
-                if high_func_now.current_high > 0:
-                    high_func_now.calls_times.append(high_func_now.current_high * self.interval)
-                    high_func_now.current_high = 0
+            for func in prev_set.difference(current):
+                card = self.stats.get_or_create(func)
+                if card.current_high > 0:
+                    card.calls_times.append(card.current_high * self.interval)
+                    card.current_high = 0
 
-            if top is not None:
-                self.stats.get_or_create(top).current_high += 1
-
-            prev_set = set(self.prev_stack)
-            for func in stack:
-                if func not in prev_set:
-                    self.stats.get_or_create(func).calls += 1   
-
-            self.prev_stack = stack
-            self.prev_high = top
+            self.prev_stack = list(current)
 
     def stop(self):
+        if self.sampler is None:
+            raise RuntimeError("profiler is not running")
         self.sampler.stop()
-        self.sampler.join(timeout=1.0)
-        self.sampler = None
+        self.wall_time = time.perf_counter() - self.wall_start
+        self.cpu_time = time.process_time() - self.cpu_start
+        self.sampler.join()
         self.finalize_runs()
+        self.sampler = None
 
     def finalize_runs(self):
         with self.lock:
@@ -84,19 +97,16 @@ class Profiler:
         return self.stats
 
     def print_stats(self, sort="cumulative", limit=20):
-        print_stats(self, sort, limit)        
+        print_stats(self, sort, limit)
 
 
 def run(statement, frequency=1000, sort="cumulative", limit=20):
+    validate_report_options(sort, limit)
     prof = Profiler(frequency)
+    code = compile(statement, "<profiler>", "exec")
     prof.start()
     try:
-        exec(compile(statement, "<profiler>", "exec"), {"__name__": "__main__"})
+        exec(code, {"__name__": "__main__"})
     finally:
         prof.stop()
     prof.print_stats(sort, limit)
-
-            
-
-        
-
